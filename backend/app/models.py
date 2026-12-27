@@ -33,8 +33,11 @@ class Document(Base):
     filename = Column(String(255), nullable=False)
     stored_path = Column(String(512), nullable=False)
     content_type = Column(String(100), nullable=True)
-    # pending -> processing -> done, or failed (see error_message)
+    # pending -> processing -> done, or failed (see error_message).
+    # attempts counts how many times the worker has tried to process the
+    # document; a failed document can be reprocessed (see /reprocess).
     status = Column(String(50), default="pending", nullable=False)
+    attempts = Column(Integer, default=0, nullable=False)
     error_message = Column(Text, nullable=True)
     created_at = Column(DateTime, default=_utcnow, nullable=False)
 

@@ -148,6 +148,19 @@ export default function App() {
     }
   }
 
+  async function handleReprocess(documentId: number) {
+    if (!token) return
+    try {
+      await requestJson(`/documents/${documentId}/reprocess`, token, {
+        method: 'POST',
+      })
+      setUploadMessage('Reprocessing started.')
+      await loadDocuments()
+    } catch (error) {
+      setUploadMessage(getErrorMessage(error))
+    }
+  }
+
   async function handleSearch(event: React.FormEvent) {
     event.preventDefault()
     if (!query.trim() || !token) return
@@ -244,12 +257,13 @@ export default function App() {
             <form onSubmit={handleUpload}>
               <input
                 type="file"
-                accept=".txt,.md,.pdf"
+                accept=".txt,.md,.pdf,.docx"
                 onChange={(e) => setUploadFile(e.target.files?.[0] ?? null)}
                 required
               />
               <button type="submit">Upload</button>
             </form>
+            <p>.txt, .md, .pdf, or .docx — up to 10 MB.</p>
             {uploadMessage && <p>{uploadMessage}</p>}
           </section>
 
@@ -264,6 +278,14 @@ export default function App() {
                     <strong>{doc.filename}</strong> — {doc.status}
                     {doc.error_message && (
                       <span className="error"> ({doc.error_message})</span>
+                    )}
+                    {doc.status === 'failed' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleReprocess(doc.id)}
+                      >
+                        Retry
+                      </button>
                     )}
                   </li>
                 ))}
