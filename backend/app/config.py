@@ -14,6 +14,12 @@ class Settings(BaseSettings):
     embedding_dim: int = 384
     ollama_host: str = "http://ollama:11434"
     ollama_model: str = "llama3.2"
+    # JWT used by the MCP server when a client does not send its own
+    # Authorization header (stdio mode and the compose mcp service).
+    # Mint one with `python -m app.mcp_server --make-token`.
+    mcp_token: str = ""
+    mcp_host: str = "127.0.0.1"
+    mcp_port: int = 8001
 
     model_config = {"env_file": ".env", "extra": "ignore"}
 

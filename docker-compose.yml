@@ -74,6 +74,31 @@ services:
     depends_on:
       - backend
 
+  # Optional: MCP server (Day 3). Not started by a plain `docker compose
+  # up`; run `docker compose --profile mcp up -d`. Serves the retrieval
+  # tools over streamable HTTP on :8001. It authenticates with MCP_TOKEN
+  # (mint one with `python -m app.mcp_server --make-token`) unless the
+  # client sends its own Authorization header; with no token it refuses
+  # every tool call.
+  mcp:
+    profiles: ["mcp"]
+    build: ./backend
+    command: python -m app.mcp_server --transport streamable-http --host 0.0.0.0 --port 8001
+    environment:
+      DATABASE_URL: postgresql+psycopg://rag:rag@db:5432/rag
+      JWT_SECRET: ${JWT_SECRET:-dev-secret-change-me}
+      MCP_TOKEN: ${MCP_TOKEN:-}
+    ports:
+      - "8001:8001"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('localhost', 8001), timeout=5)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   # Optional: local LLM for generation (Milestone 4). Not started by a plain
   # `docker compose up`; run `docker compose --profile ollama up -d` and then
   # pull a model separately, e.g. `docker exec -it <container> ollama pull llama3.2`.
