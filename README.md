@@ -7,14 +7,17 @@ run locally with sentence-transformers and generation runs locally with
 Ollama.
 
 Built by [Aashish Pokhrel](https://github.com/aashishpokhrel27) as a portfolio
-project. Day 1 is the working scaffold; the milestone plan below lays out the
-coming days.
+project. Day 1 is the working scaffold and Day 2 hardens ingestion; the
+milestone plan below lays out the coming days.
 
 ## What it does
 
 1. **Register / log in** with JWT auth.
-2. **Upload documents** (`.txt`, `.md`, `.pdf`). A Celery worker chunks each
-   document and embeds the chunks with a local sentence-transformers model.
+2. **Upload documents** (`.txt`, `.md`, `.pdf`, `.docx`; up to 10 MB by
+   default). A Celery worker chunks each document and embeds the chunks
+   with a local sentence-transformers model. A failed document is retried
+   automatically (up to 3 attempts with backoff) and can be reprocessed
+   from the UI or the API.
 3. **Ask a question** (`POST /query`). The query is embedded locally and the
    most similar chunks are returned from Postgres + pgvector, with the source
    document and a similarity score for each chunk.
@@ -126,17 +129,19 @@ npm run dev
 | POST | `/auth/register` | — | Create a user (`username`, `email`, `password`) |
 | POST | `/auth/login` | — | Log in, returns a JWT access token |
 | GET | `/auth/me` | JWT | Current user |
-| POST | `/documents/upload` | JWT | Upload a `.txt`, `.md`, or `.pdf` file |
+| POST | `/documents/upload` | JWT | Upload a `.txt`, `.md`, `.pdf`, or `.docx` file (max 10 MB by default) |
 | GET | `/documents` | JWT | List your documents and their status |
 | GET | `/documents/{id}` | JWT | One document |
+| POST | `/documents/{id}/reprocess` | JWT | Retry a failed or pending document |
 | POST | `/query` | JWT | Semantic search; body `{"query": "...", "top_k": 5}` |
 
 ## Milestone plan
 
 1. **Day 1 — Scaffolding (this PR).** Compose stack, FastAPI skeleton, JWT
    auth, upload + chunk + embed pipeline, pgvector retrieval, React shell, CI.
-2. **Ingestion hardening.** DOCX support, better PDF extraction, file-size
-   limits, retry + reprocess for failed documents.
+2. **Day 2 — Ingestion hardening (this PR).** DOCX support, better PDF
+   extraction (layout mode, encrypted-PDF handling, clear error for
+   scanned PDFs), file-size limits, retry + reprocess for failed documents.
 3. **Retrieval quality.** Tune chunk size/overlap, add a similarity
    threshold, per-document filtering, and a small golden Q&A set to measure
    recall.
@@ -164,6 +169,22 @@ npm run dev
   real API endpoints.
 - `.github/workflows/ci.yml` — backend ruff + pytest, frontend `npm ci` +
   `npm run build`, on push and PR.
+
+## What Day 2 adds
+
+- **DOCX support** — `.docx` uploads are extracted in document order,
+  paragraphs and tables, via `python-docx`.
+- **Better PDF extraction** — layout-mode extraction with `pypdf`, an
+  empty-password attempt for encrypted PDFs, whitespace normalisation, and
+  a clear error when a PDF has no text layer (scanned/image-only PDFs).
+- **File-size limits** — uploads are capped at `MAX_UPLOAD_SIZE_MB`
+  (default 10 MB), enforced while streaming to disk; oversized uploads get
+  HTTP 413 and no partial file is kept.
+- **Retry + reprocess** — a failed processing attempt is retried up to 3
+  times with exponential backoff before the document is marked `failed`.
+  `POST /documents/{id}/reprocess` clears stale chunks and re-enqueues a
+  failed or pending document; the frontend shows a Retry button on failed
+  documents. The document's `attempts` count is visible in the API.
 
 ## Tests
 
