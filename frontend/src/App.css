@@ -1,0 +1,117 @@
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, sans-serif;
+  background: #f6f6f4;
+  color: #1c1c1c;
+}
+
+.app {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 1.5rem;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+h1 {
+  font-size: 1.5rem;
+  margin: 0;
+}
+
+h2 {
+  font-size: 1.1rem;
+  margin-top: 0;
+}
+
+.status {
+  padding: 0.25rem 0.75rem;
+  border-radius: 999px;
+  font-size: 0.85rem;
+  background: #ddd;
+}
+
+.status-ok {
+  background: #cdeeda;
+}
+
+.status-down {
+  background: #f6c9c9;
+}
+
+.card {
+  background: #fff;
+  border: 1px solid #e2e2e0;
+  border-radius: 8px;
+  padding: 1rem 1.25rem;
+  margin-top: 1rem;
+}
+
+form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.9rem;
+}
+
+input {
+  padding: 0.5rem;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  font-size: 1rem;
+}
+
+button {
+  padding: 0.5rem 1rem;
+  border: 1px solid #1c1c1c;
+  border-radius: 4px;
+  background: #1c1c1c;
+  color: #fff;
+  font-size: 1rem;
+  cursor: pointer;
+  align-self: flex-start;
+}
+
+.link-button {
+  background: none;
+  border: none;
+  color: #1c1c1c;
+  text-decoration: underline;
+  padding: 0.5rem 0;
+  margin-top: 0.5rem;
+}
+
+.toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 1rem;
+}
+
+.error {
+  color: #a00;
+}
+
+ul {
+  padding-left: 1.25rem;
+}
+
+li {
+  margin-bottom: 0.5rem;
+}
+
+li p {
+  margin: 0.25rem 0 0;
+  color: #444;
+}

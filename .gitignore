@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Environment and secrets
+.env
+
+# Uploaded documents (user data, never committed)
+uploads/
+
+# Test artefacts
+backend/test.db
+test.db
+
+# Node
+node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# Editor / OS
+.DS_Store
+*.log
