@@ -7,19 +7,28 @@ run locally with sentence-transformers and generation runs locally with
 Ollama.
 
 Built by [Aashish Pokhrel](https://github.com/aashishpokhrel27) as a portfolio
-project. Day 1 is the working scaffold; the milestone plan below lays out the
-coming days.
+project. Day 1 is the working scaffold, Day 2 hardens ingestion, and Day 3
+adds an MCP server so agentic clients can search the same documents; the
+milestone plan below lays out the coming days.
 
 ## What it does
 
 1. **Register / log in** with JWT auth.
-2. **Upload documents** (`.txt`, `.md`, `.pdf`). A Celery worker chunks each
-   document and embeds the chunks with a local sentence-transformers model.
+2. **Upload documents** (`.txt`, `.md`, `.pdf`, `.docx`; up to 10 MB by
+   default). A Celery worker chunks each document and embeds the chunks
+   with a local sentence-transformers model. A failed document is retried
+   automatically (up to 3 attempts with backoff) and can be reprocessed
+   from the UI or the API.
 3. **Ask a question** (`POST /query`). The query is embedded locally and the
    most similar chunks are returned from Postgres + pgvector, with the source
    document and a similarity score for each chunk.
 4. **Browse it all** in the React frontend: backend status, login, upload,
    document list, and semantic search.
+5. **Let an agent search, too.** The MCP server (`python -m app.mcp_server`)
+   exposes the same retrieval as Model Context Protocol tools
+   (`search_documents`, `list_documents`, `get_document_chunks`), so Claude
+   Desktop or any MCP client can search your documents. See
+   [MCP server](#mcp-server) below.
 
 Generation (a `/ask` endpoint that turns retrieved chunks into a written
 answer with Ollama) is **not** wired on Day 1. It is Milestone 4 below, and
@@ -51,7 +60,14 @@ there is deliberately no fake generation endpoint in the meantime.
        | users, documents |     | backend          |    |  profile)        |
        | chunks (vector)  |     +------------------+    | generation,      |
        +------------------+                             | not wired Day 1  |
-                                                        +------------------+
+              ^                                          +------------------+
+              | MCP tools (search, list, chunks)
+              |
+       +------------------+
+       | MCP server       |
+       | :8001 (profile  |
+       | mcp) or stdio    |
+       +------------------+
 ```
 
 ## Tech stack
@@ -65,6 +81,7 @@ there is deliberately no fake generation endpoint in the meantime.
 | Auth | JWT (python-jose), bcrypt password hashing |
 | Frontend | React 18 + Vite 6 + TypeScript |
 | Generation | Ollama (local LLM, optional compose profile) |
+| MCP | Model Context Protocol SDK (`mcp`), stdio + streamable HTTP |
 | Infra | Docker Compose, GitHub Actions CI |
 
 ## How to run locally
@@ -126,17 +143,81 @@ npm run dev
 | POST | `/auth/register` | — | Create a user (`username`, `email`, `password`) |
 | POST | `/auth/login` | — | Log in, returns a JWT access token |
 | GET | `/auth/me` | JWT | Current user |
-| POST | `/documents/upload` | JWT | Upload a `.txt`, `.md`, or `.pdf` file |
+| POST | `/documents/upload` | JWT | Upload a `.txt`, `.md`, `.pdf`, or `.docx` file (max 10 MB by default) |
 | GET | `/documents` | JWT | List your documents and their status |
 | GET | `/documents/{id}` | JWT | One document |
+| POST | `/documents/{id}/reprocess` | JWT | Retry a failed or pending document |
 | POST | `/query` | JWT | Semantic search; body `{"query": "...", "top_k": 5}` |
+
+## MCP server
+
+The same retrieval is exposed as Model Context Protocol tools, so an
+agentic client can search your documents directly instead of calling the
+REST API. The server is `backend/app/mcp_server.py` (MCP Python SDK,
+`mcp` 2.x) and reuses the exact pgvector search the `/query` endpoint
+uses — no separate index, no separate auth model.
+
+| Tool | What it does |
+| --- | --- |
+| `search_documents(query, top_k=5)` | Semantic search over your chunks; returns document, chunk index, content, and a similarity score. |
+| `list_documents()` | Your documents with processing status (`pending`, `processing`, `done`, `failed`). |
+| `get_document_chunks(document_id, limit=10)` | One document's metadata plus its chunks in order, for reading it whole. |
+
+### Auth
+
+Every tool call runs as one user, resolved from a login JWT: an
+`Authorization: Bearer <token>` header on the request when the client
+sends one (HTTP transport), otherwise the `MCP_TOKEN` environment
+variable (stdio mode and the compose service). A missing, expired, or
+invalid token makes every tool return an error instead of searching
+another user's documents. Mint a long-lived (30-day) token with:
+
+```bash
+cd backend
+python -m app.mcp_server --make-token   # prompts for username + password
+```
+
+### Running it
+
+Stdio (for Claude Desktop and the MCP Inspector — the server is spawned
+as a subprocess):
+
+```json
+{
+  "mcpServers": {
+    "rag-document-assistant": {
+      "command": "/path/to/backend/.venv/bin/python",
+      "args": ["-m", "app.mcp_server"],
+      "cwd": "/path/to/rag-document-assistant/backend",
+      "env": {
+        "DATABASE_URL": "postgresql+psycopg://rag:rag@localhost:5432/rag",
+        "MCP_TOKEN": "<token from --make-token>"
+      }
+    }
+  }
+}
+```
+
+Streamable HTTP (for clients that connect over the network):
+
+```bash
+docker compose --profile mcp up -d   # serves on http://localhost:8001/mcp
+# or, outside Docker:
+cd backend
+python -m app.mcp_server --transport streamable-http --port 8001
+```
+
+The compose `mcp` service needs `MCP_TOKEN` in `.env` (see
+`.env.example`); a client may instead send its own `Authorization`
+header per request.
 
 ## Milestone plan
 
 1. **Day 1 — Scaffolding (this PR).** Compose stack, FastAPI skeleton, JWT
    auth, upload + chunk + embed pipeline, pgvector retrieval, React shell, CI.
-2. **Ingestion hardening.** DOCX support, better PDF extraction, file-size
-   limits, retry + reprocess for failed documents.
+2. **Day 2 — Ingestion hardening (this PR).** DOCX support, better PDF
+   extraction (layout mode, encrypted-PDF handling, clear error for
+   scanned PDFs), file-size limits, retry + reprocess for failed documents.
 3. **Retrieval quality.** Tune chunk size/overlap, add a similarity
    threshold, per-document filtering, and a small golden Q&A set to measure
    recall.
@@ -151,6 +232,11 @@ npm run dev
 9. **Migrations and tests.** Alembic migrations, broader test coverage
    (retrieval against a test Postgres, worker task tests).
 10. **Deployment.** Production compose file, docs, and a demo walkthrough.
+11. **MCP server (Day 3, this PR).** Retrieval as MCP tools
+    (`search_documents`, `list_documents`, `get_document_chunks`) over
+    stdio and streamable HTTP, authenticated per user with a login JWT.
+    Built as a skill-gap milestone: MCP / agentic orchestration was asked
+    for by the Motive GTM AI Engineer and Cisco NextGen AI Search postings.
 
 ## What Day 1 includes
 
@@ -164,6 +250,44 @@ npm run dev
   real API endpoints.
 - `.github/workflows/ci.yml` — backend ruff + pytest, frontend `npm ci` +
   `npm run build`, on push and PR.
+
+## What Day 2 adds
+
+- **DOCX support** — `.docx` uploads are extracted in document order,
+  paragraphs and tables, via `python-docx`.
+- **Better PDF extraction** — layout-mode extraction with `pypdf`, an
+  empty-password attempt for encrypted PDFs, whitespace normalisation, and
+  a clear error when a PDF has no text layer (scanned/image-only PDFs).
+- **File-size limits** — uploads are capped at `MAX_UPLOAD_SIZE_MB`
+  (default 10 MB), enforced while streaming to disk; oversized uploads get
+  HTTP 413 and no partial file is kept.
+- **Retry + reprocess** — a failed processing attempt is retried up to 3
+  times with exponential backoff before the document is marked `failed`.
+  `POST /documents/{id}/reprocess` clears stale chunks and re-enqueues a
+  failed or pending document; the frontend shows a Retry button on failed
+  documents. The document's `attempts` count is visible in the API.
+
+## What Day 3 adds
+
+- **MCP server** — `backend/app/mcp_server.py` exposes retrieval as three
+  MCP tools (`search_documents`, `list_documents`,
+  `get_document_chunks`) using the MCP Python SDK (`mcp` 2.x,
+  `MCPServer`), reusing the same `search_chunks` pgvector search as
+  `POST /query` so the tools and the API can never drift apart.
+- **Two transports** — stdio by default (`python -m app.mcp_server`) for
+  Claude Desktop and the MCP Inspector, and streamable HTTP
+  (`--transport streamable-http`, port 8001) for network clients. The
+  compose file gains an `mcp` service behind the `mcp` profile.
+- **Per-user auth** — every tool call runs as the user behind a login
+  JWT, taken from the request's `Authorization` header when present and
+  otherwise from `MCP_TOKEN`. No token means every tool errors instead of
+  serving the wrong user's documents. `python -m app.mcp_server
+  --make-token` mints a 30-day token after a password check.
+- **Tests** — `backend/tests/test_mcp_server.py` covers token resolution
+  (valid, missing, bad, expired, unknown user), per-user scoping of the
+  list/chunks/search helpers, `top_k` / `limit` clamping, tool
+  registration (the injected `Context` never leaks into the tool schema),
+  and in-process `call_tool` calls with and without a token.
 
 ## Tests
 
