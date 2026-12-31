@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from . import auth, documents, retrieval
+from . import ask, auth, documents, retrieval
 from .config import settings
 from .db import init_db
 
@@ -46,3 +46,4 @@ def root():
 app.include_router(auth.router)
 app.include_router(documents.router)
 app.include_router(retrieval.router)
+app.include_router(ask.router)
