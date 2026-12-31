@@ -7,9 +7,10 @@ run locally with sentence-transformers and generation runs locally with
 Ollama.
 
 Built by [Aashish Pokhrel](https://github.com/aashishpokhrel27) as a portfolio
-project. Day 1 is the working scaffold, Day 2 hardens ingestion, and Day 3
-adds an MCP server so agentic clients can search the same documents; the
-milestone plan below lays out the coming days.
+project. Day 1 is the working scaffold, Day 2 hardens ingestion, Day 3
+adds an MCP server so agentic clients can search the same documents, and
+Day 4 adds LangChain retrieval orchestration with a grounded `/ask`
+endpoint; the milestone plan below lays out the coming days.
 
 ## What it does
 
@@ -22,7 +23,11 @@ milestone plan below lays out the coming days.
 3. **Ask a question** (`POST /query`). The query is embedded locally and the
    most similar chunks are returned from Postgres + pgvector, with the source
    document and a similarity score for each chunk.
-4. **Browse it all** in the React frontend: backend status, login, upload,
+4. **Get a grounded answer** (`POST /ask`). A LangChain retrieval chain
+   (same pgvector search, same local embeddings) passes the top chunks to a
+   local Ollama model, which answers only from that context and cites its
+   sources. Needs the `ollama` compose profile running.
+5. **Browse it all** in the React frontend: backend status, login, upload,
    document list, and semantic search.
 5. **Let an agent search, too.** The MCP server (`python -m app.mcp_server`)
    exposes the same retrieval as Model Context Protocol tools
@@ -32,7 +37,8 @@ milestone plan below lays out the coming days.
 
 Generation (a `/ask` endpoint that turns retrieved chunks into a written
 answer with Ollama) is **not** wired on Day 1. It is Milestone 4 below, and
-there is deliberately no fake generation endpoint in the meantime.
+there is deliberately no fake generation endpoint in the meantime. Day 4
+wires it through a LangChain retrieval chain.
 
 ## Architecture
 
@@ -58,8 +64,8 @@ there is deliberately no fake generation endpoint in the meantime.
        | Postgres +       |     | Redis :6379      |    | Ollama :11434    |
        | pgvector :5432   |     | broker + result  |    | (optional        |
        | users, documents |     | backend          |    |  profile)        |
-       | chunks (vector)  |     +------------------+    | generation,      |
-       +------------------+                             | not wired Day 1  |
+       | chunks (vector)  |     +------------------+    | generation via   |
+       +------------------+                             | /ask (Day 4)     |
               ^                                          +------------------+
               | MCP tools (search, list, chunks)
               |
@@ -82,6 +88,7 @@ there is deliberately no fake generation endpoint in the meantime.
 | Frontend | React 18 + Vite 6 + TypeScript |
 | Generation | Ollama (local LLM, optional compose profile) |
 | MCP | Model Context Protocol SDK (`mcp`), stdio + streamable HTTP |
+| Retrieval orchestration | LangChain (`langchain-core` + `langchain-ollama`), LCEL chain over the app's own pgvector search |
 | Infra | Docker Compose, GitHub Actions CI |
 
 ## How to run locally
@@ -148,6 +155,7 @@ npm run dev
 | GET | `/documents/{id}` | JWT | One document |
 | POST | `/documents/{id}/reprocess` | JWT | Retry a failed or pending document |
 | POST | `/query` | JWT | Semantic search; body `{"query": "...", "top_k": 5}` |
+| POST | `/ask` | JWT | Grounded answer from a local Ollama model; body `{"question": "...", "top_k": 5}`; 503 when Ollama is not running |
 
 ## MCP server
 
@@ -211,6 +219,43 @@ The compose `mcp` service needs `MCP_TOKEN` in `.env` (see
 `.env.example`); a client may instead send its own `Authorization`
 header per request.
 
+## LangChain retrieval
+
+Day 4 adds a LangChain retrieval layer on top of the same pgvector store
+and the same local embeddings — no second index, no hosted models.
+
+- **`PgVectorRetriever`** (`backend/app/langchain_retrieval.py`) is a
+  LangChain `BaseRetriever` that wraps the app's own `search_chunks`, so a
+  chain sees exactly the same per-user chunks `POST /query` returns.
+- **`POST /ask`** (`backend/app/ask.py`) runs an LCEL chain — retrieve,
+  grounded prompt, local Ollama chat model — and returns the answer with
+  the source chunks it was grounded in. The prompt instructs the model to
+  answer only from the retrieved context, cite each claim by filename
+  (e.g. `[report.pdf]`), and say so plainly when the context does not
+  contain the answer.
+- **Embeddings stay on the app's own path**: the retriever embeds queries
+  with `app.embeddings.embed_query` (sentence-transformers,
+  `all-MiniLM-L6-v2`, the same model that embedded the chunks), so no
+  `langchain-huggingface` wrapper — and no second model load — is needed.
+  LangChain was chosen over LlamaIndex because the app already owns its
+  retrieval and embeddings; LCEL wraps those pieces, while LlamaIndex
+  would want its own index over the same documents.
+- **Ollama is lazily imported**: `langchain_ollama` builds a default
+  client at import time, which reads proxy environment variables and can
+  fail in sandboxed environments, so `ChatOllama` is imported inside
+  `get_default_llm()` and the rest of the app imports fine without a
+  local LLM. If Ollama is not running, `/ask` answers 503 with
+  instructions instead of a connection error.
+
+```bash
+docker compose --profile ollama up -d
+docker exec -it rag-document-assistant-ollama-1 ollama pull llama3.2
+curl -X POST http://localhost:8000/ask \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{"question": "How did revenue do in Q3?", "top_k": 5}'
+```
+
 ## Milestone plan
 
 1. **Day 1 — Scaffolding (this PR).** Compose stack, FastAPI skeleton, JWT
@@ -221,8 +266,12 @@ header per request.
 3. **Retrieval quality.** Tune chunk size/overlap, add a similarity
    threshold, per-document filtering, and a small golden Q&A set to measure
    recall.
-4. **Generation with Ollama.** `POST /ask`: retrieve top chunks, prompt a
-   local model (llama3.2) with them, return a grounded answer with citations.
+4. **Generation with Ollama (Day 4, this PR).** `POST /ask`: retrieve top
+   chunks, prompt a local model (llama3.2) with them, return a grounded
+   answer with citations. Delivered as a LangChain retrieval chain (see
+   the LangChain section); also the skill-gap milestone for
+   LangChain/LlamaIndex, asked for by the Armstrong World Industries ML
+   Engineer posting.
 5. **Auth hardening.** Refresh tokens, password rules, per-user rate limits.
 6. **Frontend.** Chat-style ask UI with cited sources, upload progress,
    document detail view.
@@ -237,6 +286,12 @@ header per request.
     stdio and streamable HTTP, authenticated per user with a login JWT.
     Built as a skill-gap milestone: MCP / agentic orchestration was asked
     for by the Motive GTM AI Engineer and Cisco NextGen AI Search postings.
+12. **LangChain retrieval (Day 4, this PR).** `PgVectorRetriever` wraps
+    the app's pgvector search as a LangChain `BaseRetriever`; an LCEL
+    chain (retrieve -> grounded prompt -> local Ollama) powers
+    `POST /ask`, returning the answer with its source chunks. Built as a
+    skill-gap milestone: LangChain / LlamaIndex was asked for by the
+    Armstrong World Industries ML Engineer posting.
 
 ## What Day 1 includes
 
@@ -288,6 +343,29 @@ header per request.
   list/chunks/search helpers, `top_k` / `limit` clamping, tool
   registration (the injected `Context` never leaks into the tool schema),
   and in-process `call_tool` calls with and without a token.
+
+## What Day 4 adds
+
+- **LangChain retriever** — `backend/app/langchain_retrieval.py` adds
+  `PgVectorRetriever`, a LangChain `BaseRetriever` wrapping the app's own
+  `search_chunks` pgvector search (same store, same local embeddings,
+  same per-user scoping), so LangChain chains and the REST API can never
+  drift apart.
+- **`POST /ask`** — `backend/app/ask.py` runs an LCEL retrieval chain
+  (retrieve -> grounded prompt -> local Ollama chat model, temperature 0)
+  and returns the answer with the source chunks it was grounded in. The
+  prompt requires citations by filename and an honest "not in the
+  context" instead of a guess. This also completes milestone 4
+  (generation with Ollama).
+- **Ollama stays optional** — `langchain_ollama` is imported lazily, so
+  the app boots without a local LLM; when Ollama is down, `/ask` answers
+  503 with start-up instructions instead of a connection error.
+- **Tests** — `backend/tests/test_langchain_retrieval.py` covers the
+  retriever mapping (content + metadata), per-user scoping, `top_k`
+  passing, session closing, the chain prompt (context, filename labels,
+  question), `answer_question` sources, the `/ask` endpoint (answer +
+  sources, per-user scoping, `top_k` clamping to 20, 401 without auth,
+  422 on an empty question), and the 503 path when Ollama is unreachable.
 
 ## Tests
 

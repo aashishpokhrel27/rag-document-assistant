@@ -18,3 +18,10 @@ python-multipart==0.0.20
 pypdf==5.1.0
 python-docx==1.1.2
 mcp==2.4.1
+httpx==0.28.1
+# LangChain retrieval orchestration (Day 4). langchain-core only for the
+# LCEL chain; langchain-ollama for the local Ollama chat model. Embeddings
+# stay on the app's own sentence-transformers path (same model, same
+# vectors), so langchain-huggingface is deliberately not a dependency.
+langchain-core==1.9.8
+langchain-ollama==1.2.0
